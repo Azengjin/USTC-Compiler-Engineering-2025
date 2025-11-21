@@ -39,12 +39,39 @@ bool DeadCode::clear_basic_blocks(Function *func) {
 }
 
 void DeadCode::mark(Function *func) {
-    // TODO
-    
+    std::deque<Instruction *> wl;
+    for (auto &bb1 : func->get_basic_blocks()) {
+        auto bb = &bb1;
+        for (auto &inst1 : bb->get_instructions()) {
+            auto inst = &inst1;
+            if (is_critical(inst)) {
+                if (!marked[inst]) {
+                    marked[inst] = true;
+                    wl.push_back(inst);
+                }
+            }
+        }
+    }
+    while (!wl.empty()) {
+        auto cur = wl.front();
+        wl.pop_front();
+        for (unsigned i = 0; i < cur->get_num_operand(); i++) {
+            auto op = cur->get_operand(i);
+            if (auto op_inst = dynamic_cast<Instruction *>(op)) {
+                if (!marked[op_inst]) {
+                    marked[op_inst] = true;
+                    wl.push_back(op_inst);
+                }
+            }
+        }
+    }
 }
 
 void DeadCode::mark(Instruction *ins) {
-    // TODO
+    if (!marked[ins]) {
+        marked[ins] = true;
+        work_list.push_back(ins);
+    }
 }
 
 bool DeadCode::sweep(Function *func) {
@@ -56,24 +83,33 @@ bool DeadCode::sweep(Function *func) {
     // 4. 注意：删除指令时，需要先删除操作数的引用，然后再删除指令本身
     // 5. 删除指令时，需要注意指令的顺序，不能删除正在遍历的指令
     std::unordered_set<Instruction *> wait_del{};
-
-    // 1. 收集所有未被标记的指令
- 
-
-    // 2. 执行删除
-  
-    
-    return not wait_del.empty(); // changed
+    for (auto &bb1 : func->get_basic_blocks()) {
+        auto bb = &bb1;
+        for (auto &inst1 : bb->get_instructions()) {
+            auto inst = &inst1;
+            if (!marked[inst]) {
+                wait_del.insert(inst);
+            }
+        }
+    }
+    for (auto inst : wait_del) {
+        auto bb = inst->get_parent();
+        inst->replace_all_use_with(nullptr);
+        bb->erase_instr(inst);
+        ins_count++;
+    }
+    return !wait_del.empty();
 }
 
 bool DeadCode::is_critical(Instruction *ins) {
-    // TODO: 判断指令是否是无用指令
-    // 提示：
-    // 1. 如果是函数调用，且函数是纯函数，则无用
-    // 2. 如果是无用的分支指令，则无用
-    // 3. 如果是无用的返回指令，则无用
-    // 4. 如果是无用的存储指令，则无用
-    
+    if (ins->is_br() || ins->is_ret() || ins->is_store()) {
+        return true;
+    }
+    if (ins->is_call()) {
+        auto func = static_cast<Function *>(ins->get_operand(0));
+        return !func_info->is_pure_function(func);
+    }
+    return false;
 }
 
 void DeadCode::sweep_globally() {

@@ -118,7 +118,6 @@ void FunctionInline::inline_function(Instruction *call, Function *origin) {
     bool is_terminated = false;
     auto bb_new = BasicBlock::create(call_func->get_parent(), "", call_func);
     if (!origin->get_return_type()->is_void_type()) {
-        // 
         if (ret_list.size() == 1) {
             auto ret = ret_list.front();
             ret_val = ret->get_operand(0);
@@ -126,20 +125,21 @@ void FunctionInline::inline_function(Instruction *call, Function *origin) {
             ret_bb->remove_instr(ret);
             BranchInst::create_br(bb_new, ret_bb);
         } else {
-            // TODO: 处理多个返回值的情况
-            // 提示：
-            // 1. 需要创建一个新的基本块(bb_phi)用于存放phi指令
-            // 2. 对于每个返回指令：
-            //    - 记录其所在的基本块
-            //    - 移除返回指令
-            //    - 添加跳转到bb_phi的分支指令
-            // 3. 创建phi指令：
-            //    - 设置正确的返回类型
-            //    - 为每个返回路径添加phi对
-            // 4. 将phi指令添加到bb_phi
-            // 5. 设置返回值
-            // 6. 将bb_phi添加到基本块列表
-            // 7. 添加从bb_phi到bb_new的跳转
+            auto bb_phi = BasicBlock::create(call_func->get_parent(), "", call_func);
+            std::vector<Value *> phi_vals;
+            std::vector<BasicBlock *> phi_bbs;
+            for (auto ret : ret_list) {
+                auto rbb = ret->get_parent();
+                phi_vals.push_back(ret->get_operand(0));
+                phi_bbs.push_back(rbb);
+                rbb->remove_instr(ret);
+                BranchInst::create_br(bb_phi, rbb);
+            }
+            auto phi = PhiInst::create_phi(origin->get_return_type(), bb_phi, phi_vals, phi_bbs);
+            bb_phi->add_instr_begin(phi);
+            ret_val = phi;
+            BranchInst::create_br(bb_new, bb_phi);
+            bb_list.push_back(bb_phi);
         }
     } else {
         assert(ret_void_bbs.size() > 0);

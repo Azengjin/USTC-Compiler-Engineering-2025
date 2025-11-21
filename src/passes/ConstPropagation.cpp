@@ -139,13 +139,83 @@ void ConstPropagation::run() {
                     auto value2 = cast_constantint(instr.get_operand(1));
                     if (value1 && value2) {
                         auto fold_const = folder->compute(instr.get_instr_type(), value1, value2);
-
                         instr.replace_all_use_with(fold_const);
                         wait_delete.push_back(&instr);
                     }
+                } else if (instr.is_fadd() || instr.is_fsub() || instr.is_fmul() || instr.is_fdiv()) {
+                    auto value1 = cast_constantfp(instr.get_operand(0));
+                    auto value2 = cast_constantfp(instr.get_operand(1));
+                    if (value1 && value2) {
+                        auto fold_const = folder->compute(instr.get_instr_type(), value1, value2);
+                        instr.replace_all_use_with(fold_const);
+                        wait_delete.push_back(&instr);
+                    }
+                } else if (instr.is_cmp()) {
+                    auto v1 = cast_constantint(instr.get_operand(0));
+                    auto v2 = cast_constantint(instr.get_operand(1));
+                    if (v1 && v2) {
+                        auto fold_const = folder->compute(instr.get_instr_type(), v1, v2);
+                        instr.replace_all_use_with(fold_const);
+                        wait_delete.push_back(&instr);
+                    }
+                } else if (instr.is_fcmp()) {
+                    auto v1 = cast_constantfp(instr.get_operand(0));
+                    auto v2 = cast_constantfp(instr.get_operand(1));
+                    if (v1 && v2) {
+                        float a = v1->get_value();
+                        float b = v2->get_value();
+                        bool res = false;
+                        switch (instr.get_instr_type()) {
+                            case Instruction::fge: res = (a >= b); break;
+                            case Instruction::fgt: res = (a > b); break;
+                            case Instruction::fle: res = (a <= b); break;
+                            case Instruction::flt: res = (a < b); break;
+                            case Instruction::feq: res = (a == b); break;
+                            case Instruction::fne: res = (a != b); break;
+                            default: break;
+                        }
+                        auto fold_const = ConstantInt::get(res, m_);
+                        instr.replace_all_use_with(fold_const);
+                        wait_delete.push_back(&instr);
+                    }
+                } else if (instr.is_si2fp()) {
+                    auto v1 = cast_constantint(instr.get_operand(0));
+                    if (v1) {
+                        auto fold_const = folder->compute(instr.get_instr_type(), v1);
+                        instr.replace_all_use_with(fold_const);
+                        wait_delete.push_back(&instr);
+                    }
+                } else if (instr.is_fp2si()) {
+                    auto v1 = cast_constantfp(instr.get_operand(0));
+                    if (v1) {
+                        auto fold_const = folder->compute(instr.get_instr_type(), v1);
+                        instr.replace_all_use_with(fold_const);
+                        wait_delete.push_back(&instr);
+                    }
+                } else if (instr.is_load()) {
+                    auto ptr = instr.get_operand(0);
+                    if (auto gv = dynamic_cast<GlobalVariable *>(ptr)) {
+                        auto it = globalvar_def.find(gv);
+                        if (it != globalvar_def.end() && it->second) {
+                            instr.replace_all_use_with(it->second);
+                            wait_delete.push_back(&instr);
+                        }
+                    }
+                } else if (instr.is_store()) {
+                    auto val = instr.get_operand(0);
+                    auto ptr = instr.get_operand(1);
+                    if (auto gv = dynamic_cast<GlobalVariable *>(ptr)) {
+                        if (auto ci = dynamic_cast<ConstantInt *>(val)) {
+                            globalvar_def[gv] = ci;
+                        } else if (auto cf = dynamic_cast<ConstantFP *>(val)) {
+                            globalvar_def[gv] = cf;
+                        } else if (auto cz = dynamic_cast<ConstantZero *>(val)) {
+                            globalvar_def[gv] = cz;
+                        } else {
+                            globalvar_def.erase(gv);
+                        }
+                    }
                 }
-                // TODO: fold other type of expression
-                throw std::runtime_error("Lab2: 你有一个TODO需要完成！");
             }
             globalvar_def.clear();
             for (auto instr : wait_delete) {
@@ -157,8 +227,26 @@ void ConstPropagation::run() {
     for (auto &func : m_->get_functions()) {
         for (auto &bb : func.get_basic_blocks()) {
             builder->set_insert_point(&bb);
-            // TODO: check if conditional branch's condition is constant
-            throw std::runtime_error("Lab2: 你有一个TODO需要完成！");
+            auto term = bb.get_terminator();
+            if (term && term->is_br()) {
+                auto br = static_cast<BranchInst *>(term);
+                if (br->is_cond_br()) {
+                    auto cond = br->get_condition();
+                    if (auto ci = dynamic_cast<ConstantInt *>(cond)) {
+                        bool c = (ci->get_type()->is_int1_type()) ? (ci->get_value() != 0) : false;
+                        auto true_bb = static_cast<BasicBlock *>(br->get_operand(1));
+                        auto false_bb = static_cast<BasicBlock *>(br->get_operand(2));
+                        bb.erase_instr(term);
+                        if (c) {
+                            BranchInst::create_br(true_bb, &bb);
+                            delete_bb.push_back(false_bb);
+                        } else {
+                            BranchInst::create_br(false_bb, &bb);
+                            delete_bb.push_back(true_bb);
+                        }
+                    }
+                }
+            }
         }
         for (auto bb : delete_bb) {
             clear_blocks_recs(bb);
@@ -168,9 +256,9 @@ void ConstPropagation::run() {
 }
 
 bool ConstPropagation::is_entry(BasicBlock *bb) {
-    // TODO
-    throw std::runtime_error("Lab2: 你有一个TODO需要完成！");
-    return false;
+    auto func = bb->get_parent();
+    if (!func) return false;
+    return bb == func->get_entry_block();
 }
 
 void ConstPropagation::clear_blocks_recs(BasicBlock *start_bb) {
