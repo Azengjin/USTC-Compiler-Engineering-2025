@@ -103,13 +103,24 @@ void FunctionInline::inline_function(Instruction *call, Function *origin) {
     }
     for (auto bb : bb_list) {
         for (auto &inst : bb->get_instructions()) {
-            for (int i = 0; i < inst.get_num_operand(); i++) {
-                if (inst.is_phi()) {
-                    ;
+            if (inst.is_phi()) {
+                // remap phi pairs: both value operand and predecessor block
+                for (unsigned i = 0; i < inst.get_num_operand(); i += 2) {
+                    auto val_op = inst.get_operand(i);
+                    auto bb_op = inst.get_operand(i + 1);
+                    if (v_map.find(val_op) != v_map.end()) {
+                        inst.set_operand(i, v_map[val_op]);
+                    }
+                    if (v_map.find(bb_op) != v_map.end()) {
+                        inst.set_operand(i + 1, v_map[bb_op]);
+                    }
                 }
-                auto op = inst.get_operand(i);
-                if (v_map.find(op) != v_map.end()) {
-                    inst.set_operand(i, v_map[op]);
+            } else {
+                for (unsigned i = 0; i < inst.get_num_operand(); i++) {
+                    auto op = inst.get_operand(i);
+                    if (v_map.find(op) != v_map.end()) {
+                        inst.set_operand(i, v_map[op]);
+                    }
                 }
             }
         }
@@ -147,57 +158,36 @@ void FunctionInline::inline_function(Instruction *call, Function *origin) {
             BranchInst::create_br(bb_new, bb);
         }
     }
-    std::vector<Instruction *> del_list;
-    // 
-    // 
-    BranchInst* br = nullptr;
+    std::vector<Instruction *> tail_list;
+    bool after_call = false;
     for (auto &inst : call_bb->get_instructions()) {
-    // 
-        if (!is_terminated) {
-            // 如果前一个基本块还没遇到这条跳转指令
-            if (&(inst) == call) {
-                
-                
-                br = BranchInst::create_br(bb_list.front(), call_bb);
-                // bb_1->add_instruction(br);
-                // call_bb->insert_before(&inst, br);
-                // inst.replace_all_use_with(br);
-                if (!origin->get_return_type()->is_void_type()) {
-                    // 
-                    // auto temp = call->get_use_list().begin();
-                    call->replace_all_use_with(ret_val);
-                    // 
-                    // 
-
-                }
-                // call_bb->remove_instr(call);
-                // del_list.push_back(call);
-                is_terminated = true;
-            }
-        } else {
-            // call_bb->remove_instr(&inst);
-            if(dynamic_cast<BranchInst*>(&inst) == br){
-                continue;
-            }
-            del_list.push_back(&inst);
+        if (&inst == call) {
+            after_call = true;
+            continue;
+        }
+        if (after_call) {
+            tail_list.push_back(&inst);
         }
     }
-    // 
+
+    for (auto inst : tail_list) {
+        call_bb->remove_instr(inst);
+    }
+
+    if (!origin->get_return_type()->is_void_type()) {
+        call->replace_all_use_with(ret_val);
+    }
     call_bb->remove_instr(call);
     origin->remove_use(call, 0);
-    // 
-    for (auto inst : del_list) {
-        
-        call_bb->remove_instr(inst);
+
+    BranchInst::create_br(bb_list.front(), call_bb);
+
+    for (auto inst : tail_list) {
         bb_new->add_instruction(inst);
         inst->set_parent(bb_new);
     }
 
-    // 
-    // br->set_parent(call_bb);
-    // 
     origin->reset_bbs();
-    // 
     call_func->reset_bbs();
     
     return;

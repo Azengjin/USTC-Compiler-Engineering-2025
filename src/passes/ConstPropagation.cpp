@@ -200,6 +200,36 @@ void ConstPropagation::run() {
                             instr.replace_all_use_with(it->second);
                             wait_delete.push_back(&instr);
                         }
+                    } else if (auto gep = dynamic_cast<GetElementPtrInst *>(ptr)) {
+                        // 简易折叠：gep 基于常量基址与常量索引，且源是全局数组，尝试传播元素常量
+                        auto base = gep->get_operand(0);
+                        if (auto gv = dynamic_cast<GlobalVariable *>(base)) {
+                            auto init = gv->get_init();
+                            if (auto carr = dynamic_cast<ConstantArray *>(init)) {
+                                bool all_const_index = true;
+                                std::vector<int> idxs;
+                                for (unsigned i = 1; i < gep->get_num_operand(); ++i) {
+                                    if (auto ci = dynamic_cast<ConstantInt *>(gep->get_operand(i))) {
+                                        idxs.push_back(ci->get_value());
+                                    } else {
+                                        all_const_index = false;
+                                        break;
+                                    }
+                                }
+                                if (all_const_index) {
+                                    Constant *elem = carr;
+                                    for (size_t k = 0; k < idxs.size(); ++k) {
+                                        if (auto sub = dynamic_cast<ConstantArray *>(elem)) {
+                                            elem = sub->get_element_value(idxs[k]);
+                                        }
+                                    }
+                                    if (elem) {
+                                        instr.replace_all_use_with(elem);
+                                        wait_delete.push_back(&instr);
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else if (instr.is_store()) {
                     auto val = instr.get_operand(0);
@@ -291,7 +321,7 @@ void ConstPropagation::clear_blocks_recs(BasicBlock *start_bb) {
                         int operands_num_phi = instr->get_num_operand();
                         if (operands_num_phi == 2) {
                             auto value = instr->get_operand(0);
-                            instr->replace_all_use_with(cast_constantint(value));
+                            instr->replace_all_use_with(value);
                             del_inst.push_back(instr);
                         }
                     }
