@@ -33,6 +33,10 @@ void FunctionInline::inline_all_functions() {
             continue;
         }
     a1:
+        // skip inlining inside very large functions to avoid complex CFG/PHI interactions
+        if (func.get_basic_blocks().size() > 40) {
+            continue;
+        }
         for (auto &bb : func.get_basic_blocks()) {
             for (auto &inst : bb.get_instructions()) {
                 if (inst.is_call()) {
@@ -46,7 +50,19 @@ void FunctionInline::inline_all_functions() {
                     if (outside_func.find(func1->get_name()) !=
                         outside_func.end())
                         continue;
+                    // skip very large functions
                     if(func1->get_basic_blocks().size() >=6){
+                        continue;
+                    }
+                    // skip functions containing PHI to avoid invalid CFG merges
+                    bool callee_has_phi = false;
+                    for (auto &cbb : func1->get_basic_blocks()) {
+                        for (auto &cinst : cbb.get_instructions()) {
+                            if (cinst.is_phi()) { callee_has_phi = true; break; }
+                        }
+                        if (callee_has_phi) break;
+                    }
+                    if (callee_has_phi) {
                         continue;
                     }
                     inline_function(call, func1);
@@ -185,6 +201,49 @@ void FunctionInline::inline_function(Instruction *call, Function *origin) {
     for (auto inst : tail_list) {
         bb_new->add_instruction(inst);
         inst->set_parent(bb_new);
+    }
+
+    if (bb_new->is_terminated()) {
+        auto term = bb_new->get_terminator();
+        if (term->is_br()) {
+            auto brn = static_cast<BranchInst*>(term);
+            if (brn->is_cond_br()) {
+                auto succ_t = static_cast<BasicBlock*>(brn->get_operand(1));
+                auto succ_f = static_cast<BasicBlock*>(brn->get_operand(2));
+                for (auto &inst1 : succ_t->get_instructions()) {
+                    auto instp = &inst1;
+                    if (instp->is_phi()) {
+                        for (unsigned i = 1; i < instp->get_num_operand(); i += 2) {
+                            if (instp->get_operand(i) == call_bb) {
+                                instp->set_operand(i, bb_new);
+                            }
+                        }
+                    }
+                }
+                for (auto &inst1 : succ_f->get_instructions()) {
+                    auto instp = &inst1;
+                    if (instp->is_phi()) {
+                        for (unsigned i = 1; i < instp->get_num_operand(); i += 2) {
+                            if (instp->get_operand(i) == call_bb) {
+                                instp->set_operand(i, bb_new);
+                            }
+                        }
+                    }
+                }
+            } else {
+                auto succ = static_cast<BasicBlock*>(brn->get_operand(0));
+                for (auto &inst1 : succ->get_instructions()) {
+                    auto instp = &inst1;
+                    if (instp->is_phi()) {
+                        for (unsigned i = 1; i < instp->get_num_operand(); i += 2) {
+                            if (instp->get_operand(i) == call_bb) {
+                                instp->set_operand(i, bb_new);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     origin->reset_bbs();
