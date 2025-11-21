@@ -266,7 +266,8 @@ void ConstPropagation::run() {
                         bool c = (ci->get_type()->is_int1_type()) ? (ci->get_value() != 0) : false;
                         auto true_bb = static_cast<BasicBlock *>(br->get_operand(1));
                         auto false_bb = static_cast<BasicBlock *>(br->get_operand(2));
-                        bb.erase_instr(term);
+                        bb.remove_instr(br);
+                        delete br;
                         if (c) {
                             BranchInst::create_br(true_bb, &bb);
                             delete_bb.push_back(false_bb);
